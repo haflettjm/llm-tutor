@@ -25,15 +25,15 @@ type Note struct {
 // Repo is the interface callers use to read and write the session scratchpad.
 // *Pad satisfies this interface; tests can substitute a fake.
 type Repo interface {
-	Get() Scratchpad
-	Append(turn int, content string) error
+	Get(sessionID string) Scratchpad
+	Append(sessionID string, turn int, content string) error
 	Clear(sessionID string) error
 }
 
 // Pad holds the in-session scratchpad in memory and writes to disk on every append.
 type Pad struct {
 	mu   sync.Mutex
-	data Scratchpad
+	data map[string]Scratchpad
 	path string
 }
 
@@ -42,46 +42,60 @@ func Load(path string) (*Pad, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
-	var s Scratchpad
-	if err := json.Unmarshal(data, &s); err != nil {
+	var file struct {
+		Sessions map[string]Scratchpad `json:"sessions"`
+	}
+	if err := json.Unmarshal(data, &file); err != nil {
 		return nil, fmt.Errorf("parse %s: %w", path, err)
 	}
-	return &Pad{data: s, path: path}, nil
+	if file.Sessions == nil {
+		var legacy Scratchpad
+		if err := json.Unmarshal(data, &legacy); err != nil {
+			return nil, fmt.Errorf("parse legacy %s: %w", path, err)
+		}
+		file.Sessions = map[string]Scratchpad{legacy.SessionID: legacy}
+	}
+	return &Pad{data: file.Sessions, path: path}, nil
 }
 
-func (p *Pad) Get() Scratchpad {
+func (p *Pad) Get(sessionID string) Scratchpad {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.data
+	copy := p.data[sessionID]
+	copy.Notes = append([]Note(nil), copy.Notes...)
+	return copy
 }
 
-func (p *Pad) Append(turn int, content string) error {
+func (p *Pad) Append(sessionID string, turn int, content string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.data.Turn = turn
-	p.data.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
-	p.data.Notes = append(p.data.Notes, Note{
+	pad := p.data[sessionID]
+	pad.SessionID = sessionID
+	pad.Turn = turn
+	pad.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	if pad.StartedAt == "" {
+		pad.StartedAt = pad.UpdatedAt
+	}
+	pad.Notes = append(pad.Notes, Note{
 		Turn:      turn,
-		Timestamp: p.data.UpdatedAt,
+		Timestamp: pad.UpdatedAt,
 		Content:   content,
 	})
+	p.data[sessionID] = pad
 	return p.save()
 }
 
 func (p *Pad) Clear(sessionID string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.data = Scratchpad{
-		SessionID: sessionID,
-		StartedAt: time.Now().UTC().Format(time.RFC3339),
-		UpdatedAt: time.Now().UTC().Format(time.RFC3339),
-		Notes:     []Note{},
-	}
+	delete(p.data, sessionID)
 	return p.save()
 }
 
 func (p *Pad) save() error {
-	data, err := json.MarshalIndent(p.data, "", "  ")
+	data, err := json.MarshalIndent(struct {
+		Sessions map[string]Scratchpad `json:"sessions"`
+	}{p.data}, "", "  ")
 	if err != nil {
 		return fmt.Errorf("marshal scratchpad: %w", err)
 	}

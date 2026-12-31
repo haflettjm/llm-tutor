@@ -64,7 +64,13 @@ func Load(path string) (*Store, error) {
 func (s *Store) Get() Progress {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data
+	copy := s.data
+	copy.Concepts = make(map[string]ConceptRecord, len(s.data.Concepts))
+	for k, v := range s.data.Concepts {
+		copy.Concepts[k] = v
+	}
+	copy.ReviewDue = append([]string(nil), s.data.ReviewDue...)
+	return copy
 }
 
 func (s *Store) SetConceptState(conceptID string, state ConceptState) error {

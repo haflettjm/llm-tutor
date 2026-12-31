@@ -11,13 +11,23 @@ import (
 
 const (
 	defaultSocket  = "/tmp/llm-tutor.sock"
-	defaultMCPAddr = ":7890"
+	defaultMCPAddr = "127.0.0.1:7890"
 )
 
 // Load reads ~/Documents/llm-tutor/config.json.
 // On first run (file absent) it seeds a template and returns an error
 // telling the user to set their preferred harness before starting.
 func Load() (typeconfig.Config, error) {
+	return load(false)
+}
+
+// LoadMemory loads configuration without requiring an AI harness. It creates a
+// default config on first run so the shared memory server can start directly.
+func LoadMemory() (typeconfig.Config, error) {
+	return load(true)
+}
+
+func load(memoryOnly bool) (typeconfig.Config, error) {
 	dataDir := resolveDataDir()
 	path := filepath.Join(dataDir, "config.json")
 
@@ -25,6 +35,9 @@ func Load() (typeconfig.Config, error) {
 	if os.IsNotExist(err) {
 		if seedErr := seedTemplate(dataDir, path); seedErr != nil {
 			return typeconfig.Config{}, fmt.Errorf("seed config template: %w", seedErr)
+		}
+		if memoryOnly {
+			return load(true)
 		}
 		return typeconfig.Config{}, fmt.Errorf(
 			"no config found -- %s has been created, set \"harness\" to one of: claude-code, opencode, codex, hermes",
@@ -39,7 +52,7 @@ func Load() (typeconfig.Config, error) {
 	if err := json.Unmarshal(data, &cfg); err != nil {
 		return typeconfig.Config{}, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if cfg.Harness == "" {
+	if cfg.Harness == "" && !memoryOnly {
 		return typeconfig.Config{}, fmt.Errorf(
 			"config: harness is required -- edit %s and set one of: claude-code, opencode, codex, hermes",
 			path,

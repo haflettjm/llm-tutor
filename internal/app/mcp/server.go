@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"path/filepath"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 type Server struct {
 	mcp      *server.MCPServer
 	sse      *server.SSEServer
+	http     *server.StreamableHTTPServer
 	progress progress.Repo
 	profile  profile.Repo
 	scratch  scratchpad.Repo
@@ -53,6 +55,7 @@ func New(
 	srv.AddTool(
 		mcp.NewTool("get_learner_context",
 			mcp.WithDescription("Returns the full learner context: progress, profile, working style, and current scratchpad. Call this at the start of every session."),
+			mcp.WithString("session_id", mcp.Description("Session identifier, for session-specific scratchpad notes")),
 		),
 		s.handleGetLearnerContext,
 	)
@@ -127,6 +130,7 @@ func New(
 			mcp.WithDescription("Write a note to your working scratchpad. Use freely between turns to record observations, hypotheses, what to try next, or analogies that landed. Persisted immediately."),
 			mcp.WithString("note", mcp.Required(), mcp.Description("Your observation or plan in plain prose")),
 			mcp.WithNumber("turn", mcp.Required(), mcp.Description("Current conversation turn number")),
+			mcp.WithString("session_id", mcp.Description("Session identifier; use the same identifier on subsequent calls")),
 		),
 		s.handleWriteScratchpad,
 	)
@@ -162,17 +166,26 @@ func New(
 
 	s.mcp = srv
 	s.sse = server.NewSSEServer(srv)
+	s.http = server.NewStreamableHTTPServer(srv, server.WithEndpointPath("/mcp"))
 	return s
 }
 
-// Start begins serving the MCP SSE endpoint at addr (e.g. ":7890").
+// Start serves both modern streamable HTTP and legacy SSE clients on one port.
 func (s *Server) Start(addr string) error {
-	return s.sse.Start(addr)
+	return http.ListenAndServe(addr, s.Handler())
+}
+
+// Handler exposes both transports backed by the same in-memory stores.
+func (s *Server) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", s.http)
+	mux.Handle("/", s.sse)
+	return mux
 }
 
 // ── Handlers ──────────────────────────────────────────────────────────────────
 
-func (s *Server) handleGetLearnerContext(_ context.Context, _ mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func (s *Server) handleGetLearnerContext(_ context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	type fullContext struct {
 		Progress interface{} `json:"progress"`
 		Profile  interface{} `json:"profile"`
@@ -181,7 +194,7 @@ func (s *Server) handleGetLearnerContext(_ context.Context, _ mcp.CallToolReques
 	ctx := fullContext{
 		Progress: s.progress.Get(),
 		Profile:  s.profile.Get(),
-		Scratch:  s.scratch.Get(),
+		Scratch:  s.scratch.Get(req.GetString("session_id", "")),
 	}
 	data, err := json.MarshalIndent(ctx, "", "  ")
 	if err != nil {
@@ -290,7 +303,7 @@ func (s *Server) handleWriteScratchpad(_ context.Context, req mcp.CallToolReques
 	if err != nil {
 		return nil, err
 	}
-	if err := s.scratch.Append(req.GetInt("turn", 0), note); err != nil {
+	if err := s.scratch.Append(req.GetString("session_id", ""), req.GetInt("turn", 0), note); err != nil {
 		return nil, err
 	}
 	return mcp.NewToolResultText("note written"), nil

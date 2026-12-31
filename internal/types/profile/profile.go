@@ -18,8 +18,8 @@ type LearnerProfile struct {
 	WhyLearning string `json:"why_learning"`
 
 	Context  WorkingContext `json:"context"`
-	Style    WorkingStyle  `json:"style"`
-	Sessions []SessionNote `json:"sessions"` // capped at 30
+	Style    WorkingStyle   `json:"style"`
+	Sessions []SessionNote  `json:"sessions"` // capped at 30
 }
 
 type WorkingContext struct {
@@ -86,7 +86,12 @@ func Load(path string) (*Store, error) {
 func (s *Store) Get() LearnerProfile {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.data
+	copy := s.data
+	copy.Context.TechStack = append([]string(nil), s.data.Context.TechStack...)
+	copy.Style.EffectiveProbes = append([]string(nil), s.data.Style.EffectiveProbes...)
+	copy.Style.IneffectiveProbes = append([]string(nil), s.data.Style.IneffectiveProbes...)
+	copy.Sessions = append([]SessionNote(nil), s.data.Sessions...)
+	return copy
 }
 
 func (s *Store) UpdateIdentity(goal, experience, whyLearning string) error {

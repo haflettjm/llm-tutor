@@ -1,6 +1,7 @@
 package main
 
 import (
+	"flag"
 	"net"
 	"net/http"
 	"os"
@@ -21,10 +22,16 @@ import (
 )
 
 func main() {
+	memoryOnly := flag.Bool("memory-only", false, "serve shared learner memory without starting a provider")
+	flag.Parse()
 	log, _ := zap.NewProduction()
 	defer log.Sync()
 
-	cfg, err := config.Load()
+	loadConfig := config.Load
+	if *memoryOnly {
+		loadConfig = config.LoadMemory
+	}
+	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatal("load config", zap.Error(err))
 	}
@@ -51,6 +58,13 @@ func main() {
 	evts := event.Open(filepath.Join(cfg.DataDir, "learning-events.jsonl"))
 
 	mcpSrv := llmmcp.New(cfg, prog, prof, scratch, evts)
+	if *memoryOnly {
+		log.Info("shared memory MCP server listening", zap.String("addr", cfg.MCPAddr))
+		if err := mcpSrv.Start(cfg.MCPAddr); err != nil {
+			log.Fatal("MCP server", zap.Error(err))
+		}
+		return
+	}
 	go func() {
 		if err := mcpSrv.Start(cfg.MCPAddr); err != nil {
 			log.Fatal("MCP server", zap.Error(err))

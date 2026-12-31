@@ -229,10 +229,13 @@ func registerClaudeMCP(mcpAddr string) error {
 		root = make(map[string]json.RawMessage)
 	}
 
+	if strings.HasPrefix(mcpAddr, ":") {
+		mcpAddr = "127.0.0.1" + mcpAddr
+	}
 	servers := map[string]any{
 		"llm-tutor": map[string]string{
 			"type": "sse",
-			"url":  "http://localhost" + mcpAddr + "/sse",
+			"url":  "http://" + mcpAddr + "/sse",
 		},
 	}
 	if existing, ok := root["mcpServers"]; ok {
